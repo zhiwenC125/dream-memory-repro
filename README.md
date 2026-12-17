@@ -6,6 +6,8 @@
 
 **关于名字：** 任务里叫它“Claude Code 的 Dream memory”。原文中 “dreaming” 指的是 Claude 的 agent 记忆在空闲时离线整理记忆的过程；原文提到 Claude Code 的，是它的 auto memory 只把 `MEMORY.md` 的前 200 行或 25 KB 加载进每次会话，这一条在本项目里用作**顶层注入的容量上限**。本项目复现的是文章描述的记忆机制，并且是在上一轮最小复现上补齐的全量工程复现。它**不是** Claude Dreaming 的逐行完整复现，**不是** Claude Code 的源码，也不依赖 Claude Code。
 
+**DeepSeek Harness 插件：** 可以装进 DeepSeek Harness 的插件在 [plugins/dsh-dream-memory/README.md](plugins/dsh-dream-memory/README.md)。那里用大白话写了怎么从 GitHub 下载或安装、装上以后插件会做什么，以及哪些事情还没有用真实模型验证。推送和拉取请求会跑 `.github/workflows/ci.yml`。推送到 `main` 并通过检查后，安装包在 [Release `dsh-dream-memory-v0.1.0`](https://github.com/zhiwenC125/dream-memory-repro/releases/tag/dsh-dream-memory-v0.1.0)。Actions 页可以手动再跑这个流水线。
+
 ---
 
 ## 目录
@@ -160,7 +162,7 @@ G  写审计：dreaming/audits/{run_id}.json 和 {run_id}.diff.md
 - **依赖**：运行时只用 Python 3 标准库，另需标准库 `sqlite3` 带 FTS5。不需要 API key，不联网。`pyproject.toml` 的运行依赖为空。
 - **最低版本**：`pyproject.toml` 声明 `requires-python >=3.10`。换环境时请确认 FTS5 可用。本机核对环境是 Python 3.13.5。
 - **命令行 `memory-dream`**：这个命令由 `pyproject.toml` 的 `[project.scripts]` 注册，入口是 `dream_memory.cli:main`。要把它装进环境，可以在项目根目录执行 `pip install -e .`（这一步会用到 setuptools）。不安装也可以直接用 `python3 -m dream_memory`，效果相同。当前环境的 PATH 里没有 `memory-dream`，所以下面的命令行示例用模块方式写。
-- **获取代码**：之后会提交到用户的 GitHub，仓库地址和 clone 方式**【待核对】**。现在直接在 `/workspace/dream-memory/` 下运行即可。
+- **获取代码**：仓库在 https://github.com/zhiwenC125/dream-memory-repro 。克隆后在仓库根目录运行下面的命令。插件的安装方式见 [plugins/dsh-dream-memory/README.md](plugins/dsh-dream-memory/README.md)。
 
 ---
 
@@ -258,8 +260,10 @@ dream-memory/
 ├── README.md                      # 本说明文档
 ├── FULL-REPRO.md                  # 全量复现的改动、命令和边界
 ├── IMPLEMENTATION.md              # 较早的实现说明
-├── review-checklist.md            # 机制检查清单
 ├── pyproject.toml                 # 打包配置；注册命令 memory-dream；requires-python >=3.10
+├── .github/workflows/ci.yml       # 测试、demo、插件打包；main 上发布安装包
+├── plugins/dsh-dream-memory/      # DeepSeek Harness 插件（内置一份 dream_memory 拷贝）
+├── scripts/                       # 同步插件内的 dream_memory、检查安装包、发布 Release
 ├── dream_memory/                  # 核心代码包
 │   ├── __init__.py
 │   ├── __main__.py                # python -m dream_memory
@@ -365,8 +369,8 @@ demo/memory-root/
 
 仍待确认的只有：
 
-1. GitHub 仓库地址和 clone 命令。`pyproject.toml` 写了许可证为 MIT，但目录里没有单独的许可证文件。
-2. 测试数量和 demo 输出会随代码变化。提交前应重新运行 `python3 -m unittest discover -s tests`。
+1. `pyproject.toml` 写了许可证为 MIT，但目录里没有单独的许可证文件。仓库地址是 https://github.com/zhiwenC125/dream-memory-repro 。
+2. 测试数量和 demo 输出会随代码变化。提交前应重新运行 `python3 -m unittest discover -s tests`。插件是否被模型真正调用，见插件 README，不要把“插件层已加载”说成“模型会用记忆”。
 
 ---
 

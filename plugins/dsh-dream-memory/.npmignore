@@ -1,0 +1,11 @@
+__pycache__/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+*.pyc
+*.pyo
+node_modules/
+test/
+package-lock.json
+*.tgz
+.DS_Store

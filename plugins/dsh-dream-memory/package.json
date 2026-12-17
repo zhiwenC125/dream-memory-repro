@@ -1,0 +1,32 @@
+{
+  "name": "dsh-dream-memory",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness bundle that stores Dream memory for a profile (Python dream_memory behind a JavaScript plugin)",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhiwenC125/dream-memory-repro.git",
+    "directory": "plugins/dsh-dream-memory"
+  },
+  "homepage": "https://github.com/zhiwenC125/dream-memory-repro/blob/main/plugins/dsh-dream-memory/README.md",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.3"
+  },
+  "scripts": {
+    "test": "node --test test/plugin.test.mjs",
+    "prepack": "node -e \"const fs=require('fs'),path=require('path');function walk(d){for(const n of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,n.name);if(n.isDirectory()){if(n.name==='__pycache__')fs.rmSync(p,{recursive:true,force:true});else walk(p);}else if(n.name.endsWith('.pyc')||n.name.endsWith('.pyo'))fs.rmSync(p);}}walk('python');\""
+  }
+}

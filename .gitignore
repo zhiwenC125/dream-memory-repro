@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 demo/memory-root/
+node_modules/
+dist/
+*.tgz
