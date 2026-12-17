@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "dream-memory": {
+        "type": "local",
+        "command": ["python3", "-m", "dream_memory.mcp_server"],
+        "environment": {
+          "DREAM_MEMORY_ROOT": "~/.dream-memory"
+        },
+        "timeout": {
+          "catalog": 20000,
+          "execution": 180000
+        },
+        "codemode": false
+      }
+    }
+  }
+}

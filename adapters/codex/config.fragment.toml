@@ -1,0 +1,11 @@
+# Codex reads this shape from ~/.codex/config.toml.
+# python -m dream_memory.install_harness codex writes the block with this interpreter.
+
+[mcp_servers.dream-memory]
+command = "python3"
+args = ["-m", "dream_memory.mcp_server"]
+startup_timeout_sec = 20
+tool_timeout_sec = 180
+
+[mcp_servers.dream-memory.env]
+DREAM_MEMORY_ROOT = "~/.dream-memory"

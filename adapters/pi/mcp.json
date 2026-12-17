@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "dream-memory": {
+      "command": "python3",
+      "args": ["-m", "dream_memory.mcp_server"],
+      "env": {
+        "DREAM_MEMORY_ROOT": "~/.dream-memory"
+      },
+      "timeout": 180,
+      "exposure": "direct",
+      "description": "Long-term Dream memory: search, read, write notes, dream, and roll back."
+    }
+  }
+}

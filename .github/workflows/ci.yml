@@ -29,6 +29,16 @@ jobs:
         run: |
           python3 demo/run_demo.py
           python3 demo/run_d4_demo.py
+      - name: Build the installable Python package
+        run: |
+          python3 -m pip install --disable-pip-version-check build
+          python3 -m build --sdist --outdir "$GITHUB_WORKSPACE/dist"
+          test -n "$(echo "$GITHUB_WORKSPACE"/dist/*.tar.gz)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dream-memory-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   plugin:
     name: Plugin tests, package, and dsh install
@@ -98,7 +108,18 @@ jobs:
         with:
           name: dsh-dream-memory-0.1.0
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: dream-memory-sdist
+          path: sdist
       - name: Publish or update the plugin release
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/publish-plugin-release.sh dist/dsh-dream-memory-0.1.0.tgz
+      - name: Publish or update the harness package release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sdist=$(echo sdist/*.tar.gz)
+          test -f "$sdist"
+          bash scripts/publish-harness-release.sh "$sdist"

@@ -1,0 +1,12 @@
+{
+  "dream-memory": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/session_start.py agy",
+        "timeout": 20
+      }
+    ]
+  }
+}

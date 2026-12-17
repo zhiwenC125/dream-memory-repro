@@ -1,6 +1,6 @@
 # dsh-dream-memory
 
-这是一个 DeepSeek Harness 插件。它把本仓库的 Python 记忆程序接到 harness 上：会话里的话会记下来，下次开始时把裁剪过的 `MEMORY.md` 放进系统提示词，并注册几个记忆工具。
+这是一个 DeepSeek Harness 插件。它把本仓库的 Python 记忆程序接到 harness 上：会话里的话会记下来，下次开始时把裁剪过的 `MEMORY.md` 放进系统提示词，并注册几个记忆工具。别的 harness 用的是同一套 `dream_memory.ops`，说明在仓库根目录 README 的「接到各种 harness」。这个插件目录里的 Python 仍是仓库的一份拷贝，流水线会核对两边一致。
 
 插件是纯 JavaScript，没有构建步骤。Python 代码放在 `python/vendor/dream_memory/`，是仓库根目录 `dream_memory/` 的一份拷贝，所以装上插件不用再 `pip install`。两边不一致时，流水线会失败。改了根目录的 Python 代码后，在仓库根目录执行 `bash scripts/sync-plugin-vendor.sh` 再提交。
 

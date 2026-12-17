@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "dream-memory",
+  "displayName": "Dream memory",
+  "description": "Shared Dream memory over MCP: search, read, notes, dreaming, and rollback. Not Claude Code source.",
+  "version": "0.3.0",
+  "author": {
+    "name": "dream-memory-repro",
+    "url": "https://github.com/zhiwenC125/dream-memory-repro"
+  },
+  "homepage": "https://github.com/zhiwenC125/dream-memory-repro",
+  "repository": "https://github.com/zhiwenC125/dream-memory-repro",
+  "license": "MIT",
+  "keywords": ["memory", "mcp"],
+  "suggestedPrompts": [
+    "Search dream memory for the last decision we recorded",
+    "Save a memory note about a convention in this project"
+  ]
+}

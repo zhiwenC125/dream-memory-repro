@@ -6,7 +6,9 @@
 
 **关于名字：** 任务里叫它“Claude Code 的 Dream memory”。原文中 “dreaming” 指的是 Claude 的 agent 记忆在空闲时离线整理记忆的过程；原文提到 Claude Code 的，是它的 auto memory 只把 `MEMORY.md` 的前 200 行或 25 KB 加载进每次会话，这一条在本项目里用作**顶层注入的容量上限**。本项目复现的是文章描述的记忆机制，并且是在上一轮最小复现上补齐的全量工程复现。它**不是** Claude Dreaming 的逐行完整复现，**不是** Claude Code 的源码，也不依赖 Claude Code。
 
-**DeepSeek Harness 插件：** 可以装进 DeepSeek Harness 的插件在 [plugins/dsh-dream-memory/README.md](plugins/dsh-dream-memory/README.md)。那里用大白话写了怎么从 GitHub 下载或安装、装上以后插件会做什么，以及哪些事情还没有用真实模型验证。推送和拉取请求会跑 `.github/workflows/ci.yml`。推送到 `main` 并通过检查后，安装包在 [Release `dsh-dream-memory-v0.1.0`](https://github.com/zhiwenC125/dream-memory-repro/releases/tag/dsh-dream-memory-v0.1.0)。Actions 页可以手动再跑这个流水线。
+**DeepSeek Harness 插件：** 可以装进 DeepSeek Harness 的插件在 [plugins/dsh-dream-memory/README.md](plugins/dsh-dream-memory/README.md)。推送到 `main` 并通过检查后，安装包在 [Release `dsh-dream-memory-v0.1.0`](https://github.com/zhiwenC125/dream-memory-repro/releases/tag/dsh-dream-memory-v0.1.0)。
+
+**接到别的 harness：** 同一份记忆程序还可以从 OpenCode、Antigravity CLI（命令是 `agy`）、Claude Code、Codex、Pi，以及任何能接 MCP 或命令行的工具里用。安装和每个工具的命令在 [十一、接到各种 harness](#十一接到各种-harness)。这不是给每个工具各写一份记忆引擎。
 
 ---
 
@@ -22,6 +24,7 @@
 - [八、边界与未完全对齐 Claude 的部分](#八边界与未完全对齐-claude-的部分)
 - [九、待核对清单](#九待核对清单)
 - [十、参考材料](#十参考材料)
+- [十一、接到各种 harness](#十一接到各种-harness)
 
 ---
 
@@ -190,7 +193,7 @@ demo 会做这些事：
 python3 -m unittest discover -s tests -v
 ```
 
-测试用的是标准库 `unittest`。当前 `tests/` 里有 12 个测试文件，覆盖预算、会话到 Dreaming 的完整流程、断链别名、提升与预算、全量复现的 D4 / 并发 / 回滚 / 调度 / 命令行 / TF-IDF，以及后续复核补上的回归。
+测试用的是标准库 `unittest`。当前 `tests/` 里有 13 个测试文件。除了原来的预算、会话、Dreaming、命令行，还有一套检查 MCP 服务、安装器和各 harness 适配文件。
 
 ### 3. 命令行入口
 
@@ -214,7 +217,12 @@ python3 -m dream_memory prune --root PATH
 python3 -m dream_memory schedule idle|scheduled|event --root PATH
 python3 -m dream_memory d4 --root PATH [--apply] [--rebuild]
 python3 -m dream_memory index --root PATH
+python3 -m dream_memory search --query 文本
+python3 -m dream_memory mcp
+python3 -m dream_memory install opencode
 ```
+
+`search`、`read`、`note`、`log`、`injected`、`mcp`、`install` 是给各种 harness 用的同一套入口，说明在 [十一、接到各种 harness](#十一接到各种-harness)。`--root` 可以不写，默认用 `DREAM_MEMORY_ROOT`，再没有就用 `~/.dream-memory`。
 
 - `dream`：跑一次离线 Dreaming。
 - `rollback`：列出快照，或按快照恢复。
@@ -243,9 +251,7 @@ report = run_dreaming("my-memory-root", goals=["..."])  # 离线 Dreaming
 
 ### 本机运行结果
 
-全量复现之后，`python3 -m unittest discover -s tests` 的结果是 **59/59 通过**。这是对当前代码的复跑结果，不是上一轮最小复现时的 9 个测试。
-
-`FULL-REPRO.md` 还记录了 `python3 demo/run_demo.py` 输出 `DEMO OK`，以及 `python3 demo/run_d4_demo.py` 输出 `D4 DEMO OK`。
+全量复现之后又加上了 harness 这一层。当前这次在本机跑 `python3 -m unittest discover -s tests` 的结果是 **67/67 通过**。`python3 demo/run_demo.py` 打印 `DEMO OK`，`python3 demo/run_d4_demo.py` 打印 `D4 DEMO OK`。
 
 代码再改之后，提交前应重新运行测试。
 
@@ -297,7 +303,8 @@ dream-memory/
 │   ├── run_demo.py                # 端到端 demo
 │   ├── run_d4_demo.py             # D4 demo
 │   └── memory-root/               # demo 运行后生成的记忆目录（输出）
-└── tests/                         # 12 个测试文件，当前共 59 个测试
+├── tests/                         # 13 个测试文件，当前共 67 个测试
+└── adapters/                      # OpenCode、agy、Claude Code、Codex、Pi 的薄适配
 ```
 
 ### memory-root 记忆目录（demo 运行后的样子）
@@ -381,3 +388,227 @@ demo/memory-root/
 - 架构复现方案：`/workspace/claude-memory/Claude-Agent-Memory-拆解与架构复现方案.md`
 - 本项目全量复现说明：`FULL-REPRO.md`
 - 本项目实现说明：`IMPLEMENTATION.md`
+
+---
+
+## 十一、接到各种 harness
+
+记忆引擎只有一份，就是这个仓库里的 `dream_memory`。DeepSeek Harness 插件、命令行、MCP 服务，调用的都是 `dream_memory.ops` 里的同一套动作。不是给每个工具各写一个记忆程序。
+
+DeepSeek 插件目录里仍然带一份 Python 拷贝，这样装插件时不用再 `pip install`。那份拷贝必须和仓库里的包一致，流水线会核对。
+
+这不是 Claude Code 的源码。默认判断仍是离线规则。只有设置了 `DREAM_MEMORY_LLM_URL` 时，Python 侧才会改走 HTTP 判断。
+
+下面这些 harness 都能接 **MCP 的 stdio 服务**。没有适配器的工具，只要能启动一个本地命令，或者能跑 shell，也可以用同一份。
+
+服务命令：
+
+```bash
+python3 -m dream_memory.mcp_server
+```
+
+装好以后也可以用 `dream-memory-mcp`。记忆目录默认是 `~/.dream-memory`，可以用 `DREAM_MEMORY_ROOT` 改。
+
+模型能看到的工具：
+
+| 工具 | 做什么 |
+|---|---|
+| `memory_search` | 在会话记录、笔记、wiki 里搜索 |
+| `memory_read` | 按指针读一条 |
+| `memory_write_note` | 写一条长期笔记 |
+| `memory_log` | 记一条对话。harness 自己不记会话时用 |
+| `memory_injected` | 读按预算裁过的 `MEMORY.md` |
+| `memory_dream` | 马上跑一次离线 Dreaming |
+| `memory_rollback` | 列出快照，或按快照恢复 |
+
+命令行是同一套动作，给没有 MCP 的 harness 用：
+
+```bash
+python3 -m dream_memory search --query 要找的话
+python3 -m dream_memory read --pointer notes:note_xxx
+python3 -m dream_memory note --title 标题 --claim 要记住的话
+python3 -m dream_memory log --text 一段对话
+python3 -m dream_memory injected
+python3 -m dream_memory dream
+python3 -m dream_memory rollback --list
+```
+
+### 先拿到这份代码
+
+```bash
+git clone https://github.com/zhiwenC125/dream-memory-repro.git
+cd dream-memory-repro
+pip install -e .
+```
+
+需要 Python 3.10 或更高，并且自带的 sqlite3 要有 FTS5。
+
+只想要引擎和 MCP 服务、暂时不装某个工具的插件时，等 `main` 上的流水线通过后，可以装这个包：
+
+```bash
+pip install https://github.com/zhiwenC125/dream-memory-repro/releases/download/dream-memory-v0.3.0/dream_memory-0.3.0.tar.gz
+```
+
+这个 tar.gz 里没有 `adapters/`。Claude 和 agy 的插件目录在仓库里，也在该 Release 页面自动附上的 Source code 压缩包里。DeepSeek 插件的旧包还在 [Release `dsh-dream-memory-v0.1.0`](https://github.com/zhiwenC125/dream-memory-repro/releases/tag/dsh-dream-memory-v0.1.0)，没有删。
+
+装到某个 harness：
+
+```bash
+python3 -m dream_memory.install_harness opencode
+python3 -m dream_memory.install_harness agy
+python3 -m dream_memory.install_harness claude
+python3 -m dream_memory.install_harness codex
+python3 -m dream_memory.install_harness pi
+```
+
+想先看它会写哪些文件、先不写盘：
+
+```bash
+python3 -m dream_memory.install_harness all --dry-run
+```
+
+安装器还会把一段技能说明拷到 `~/.agents/skills/dream-memory/SKILL.md`。那个文件带 `dream-memory-managed`。你改过、又没有这行标记的话，安装器不会覆盖。
+
+### OpenCode
+
+依据是 OpenCode 自己的文档：[MCP servers](https://opencode.ai/docs/mcp-servers/)。当前 V2 把服务器写在 `mcp.servers` 下面，本地服务的 `command` 是一个数组。安装命令：
+
+```bash
+curl -fsSL https://opencode.ai/v2/install | bash
+# 或者
+npm install -g @opencode/cli
+```
+
+然后在本仓库里：
+
+```bash
+python3 -m dream_memory.install_harness opencode
+```
+
+它写入 `~/.config/opencode/opencode.json`，并把 `codemode` 设为 false，让模型直接看到 `memory_search` 这些工具，而不是只在代码模式里调用。文件里如果已经有注释，安装器不覆盖原文件，改在旁边写 `opencode.dream-memory.json`。
+
+官方命令也能加服务器：
+
+```bash
+opencode mcp add --global dream-memory -- python3 -m dream_memory.mcp_server
+```
+
+这条不一定会写上记忆目录。要用安装器，或者自己在 `environment` 里加上 `DREAM_MEMORY_ROOT`。
+
+### agy（Google Antigravity CLI）
+
+这里的 agy 就是 Google Antigravity 的命令行，命令名是 `agy`。依据是它自己的文档：[CLI commands](https://antigravity.google/docs/cli/reference/)、[MCP](https://antigravity.google/docs/mcp/)、[Plugins](https://antigravity.google/docs/plugins/)。安装：
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+本仓库的适配是一个本地插件 `adapters/agy`：`plugin.json`、`mcp_config.json`、会话开始时注入 `MEMORY.md` 的 hook、一条规则和一项技能。
+
+```bash
+python3 -m dream_memory.install_harness agy
+```
+
+这会把插件链接到 `~/.gemini/config/plugins/dream-memory`。官方安装命令是：
+
+```bash
+agy plugin install ./adapters/agy
+```
+
+`agy plugin install` 会把插件拷进那个目录。两种不要叠着装两遍，否则可能出现两套工具。插件会在新会话开始时把裁剪过的 `MEMORY.md` 放进上下文。
+
+只登记 MCP、不要这段注入时：
+
+```bash
+agy mcp add -e DREAM_MEMORY_ROOT=$HOME/.dream-memory dream-memory -- python3 -m dream_memory.mcp_server
+```
+
+### Claude Code
+
+依据是 Claude Code 文档里的 [MCP](https://code.claude.com/docs/en/mcp) 和插件布局。带 `.claude-plugin/plugin.json` 的技能目录会在会话里加载。
+
+```bash
+python3 -m dream_memory.install_harness claude
+```
+
+这会把 `adapters/claude` 链接到 `~/.claude/skills/dream-memory`。里面有 MCP 服务，也有 SessionStart 钩子，会话开始时把裁剪过的 `MEMORY.md` 放进上下文。
+
+也可以只用 MCP，不装这个插件：
+
+```bash
+claude mcp add --scope user --transport stdio dream-memory -e DREAM_MEMORY_ROOT=$HOME/.dream-memory -- python3 -m dream_memory.mcp_server
+```
+
+这个版本的 Claude Code 里，环境变量要写在服务器名字后面，用 `-e`。装了上面的插件就不必再执行这条。
+
+### Codex
+
+依据是 Codex 的 MCP 说明：[Model Context Protocol](https://learn.chatgpt.com/docs/extend/mcp)。配置在 `~/.codex/config.toml` 的 `[mcp_servers.dream-memory]`。
+
+```bash
+python3 -m dream_memory.install_harness codex
+```
+
+官方命令：
+
+```bash
+codex mcp add dream-memory -- python3 -m dream_memory.mcp_server
+```
+
+安装器还会写上记忆目录。你自己已经写过同名的表、又没有安装器的标记时，安装器不会改那个文件。
+
+### Pi
+
+Pi 是 [pi.dev](https://docs.pi.dev/latest/quickstart) 上的编码代理。这次按它自己的安装说明，npm 包是 `@earendil-works/pi-coding-agent`，命令是 `pi`。MCP 写在 `~/.pi/agent/mcp.json`，依据是 [MCP Servers](https://docs.pi.dev/latest/mcp)。
+
+```bash
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+python3 -m dream_memory.install_harness pi
+```
+
+官方命令：
+
+```bash
+pi mcp add dream-memory -- python3 -m dream_memory.mcp_server
+```
+
+`pi mcp add` 默认把工具放进 codemode。安装器写的配置把 `exposure` 设成 `direct`，模型会直接看到这些记忆工具。
+
+### 没有适配器的 harness
+
+任何能启动本地进程的 MCP 客户端，都用这个形状（把 `python3` 换成你机器上的解释器）：
+
+```bash
+python3 -m dream_memory.install_harness any
+```
+
+它会把一段 JSON 打出来，对应文件在 `adapters/any/mcp.json`。
+
+只有 shell、没有 MCP 时，用上面的 `python3 -m dream_memory ...`。这种 harness 不会自动调用记忆，需要你在它的说明文件里写清楚什么时候运行这些命令。
+
+### DeepSeek Harness
+
+原来的插件还在，安装方式没变，见 [plugins/dsh-dream-memory/README.md](plugins/dsh-dream-memory/README.md)。它的默认记忆目录仍是 `~/.dsh/dream-memory`，不会因为这次改动跑到 `~/.dream-memory`。想和别的 harness 共用一份记忆：
+
+```bash
+DREAM_MEMORY_ROOT=~/.dream-memory
+```
+
+写在该插件的环境或 `memoryRoot` 配置里。
+
+### 这次实际跑过什么
+
+没有看到任何一个真实模型调用这些记忆工具。下面只说明工具本身有没有装上、有没有连上 MCP。不要把“连上了”理解成“模型会用记忆”。
+
+| 工具 | 这次的情况 |
+|---|---|
+| 本仓库测试 | `python3 -m unittest discover -s tests`：67 通过。两个 demo 分别打印 `DEMO OK`、`D4 DEMO OK`。插件目录 `npm test`：2 通过。 |
+| OpenCode 2.5.1（`@opencode/cli`） | 按它自己的 `opencode mcp add` 写出的配置形状，和安装器一致。服务日志里有 `mcp connected server=dream-memory tools=7`。同一次 `opencode mcp list` 仍打印 `No MCP servers configured`。没有跑模型。 |
+| Pi 1.10.0（`@earendil-works/pi-coding-agent`） | `pi mcp list --json` 里 `dream-memory` 的状态是 `connected`，工具名是上面那 7 个。没有跑模型。 |
+| Claude Code 2.1.351 | `claude plugin validate ./adapters/claude` 通过。`claude --plugin-dir ./adapters/claude mcp list` 显示 `plugin:dream-memory:dream-memory` 为 Connected。用户级 `claude mcp add` 之后，`claude mcp list` 也显示 Connected。没有登录，没有跑模型。 |
+| Codex CLI 0.178.0 | `codex mcp list` 能看到 `dream-memory`，状态是 enabled。`codex exec` 停在 `Not logged in`。没有看到 Codex 真正拉起这个服务，也没有跑模型。 |
+| agy 1.5.32 | `agy plugin validate ./adapters/agy` 通过，只提示没有 logo。`agy plugin install ./adapters/agy` 装上了技能、规则、MCP 和 hook。接着 `agy --print` 要求登录 Google，日志里有一次重载插件 MCP 的记录，然后认证失败。没有看到连接成功，也没有跑模型。 |
+| DeepSeek Harness | 这台机器的 Node 是 22.24，达不到文档里的 dsh 0.3.0-rc.3 对 Node 24.22.3 的要求，所以没有再跑 `dsh plugin add`。插件自己的测试通过了。GitHub Actions 里的插件任务仍会在 Node 24.24 上安装 dsh 并检查。 |
+
+Pi 1.10 用换行分隔的 JSON 跟 MCP 说话，Claude Code 用的是带 `Content-Length` 的帧。这个服务两种都认。
+
