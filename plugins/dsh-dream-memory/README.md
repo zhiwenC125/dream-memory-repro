@@ -108,13 +108,17 @@ Dreaming 的判断用的是仓库里的离线规则替身，不是 Claude，也�
   dsh plugin --profile headless add ./plugins/dsh-dream-memory
   ```
 
-- 子目录的 git 地址在本机用 `git+file://` 装通过了。GitHub 上对应的写法是（整段要加引号）：
+- 下面这两条 GitHub 地址都装进过一个空的 `DSH_HOME`，`dsh --profile headless --dump-config` 里有 `# == dsh-dream-memory`。git 那条整段要加引号：
+
+  ```bash
+  dsh plugin --profile headless add https://github.com/zhiwenC125/dream-memory-repro/releases/download/dsh-dream-memory-v0.1.0/dsh-dream-memory-0.1.0.tgz
+  ```
 
   ```bash
   dsh plugin --profile headless add 'git+https://github.com/zhiwenC125/dream-memory-repro.git#main&path:/plugins/dsh-dream-memory'
   ```
 
-  Release 上的 https 安装包地址，要等代码推到 `main` 并且流水线发布之后才存在。这两条线上地址以推送之后的复测为准。
+  从 Release 下载下来的 tgz 含有 README，没有 `__pycache__`。
 - 装好 tgz 之后真的启动了一次：`dsh --profile headless "回复一个字：好"`。插件自己建了记忆目录，并把这句用户的话写进了 `transcripts/sessions/*.jsonl`。接着模型调用失败，错误是 `MISSING_CREDENTIAL`（没有 DeepSeek API key）。没有助手回复。没有看到模型调用 `memory_search`、`memory_write_note` 或其他记忆工具。
 - 安装时 pnpm 会提示缺少 peer `@deepseek-ai/dsh-tools`。上面这次启动仍然加载了插件，工具模块用的是 dsh 自己带的那份。这个警告先留着，不要为了消掉它把该包改成普通依赖。
 
