@@ -2,6 +2,8 @@
 
 Article: dreaming adds/edits/prunes and merges duplicates; checks claims
 against sources. This module must NOT wholesale overwrite manual edits.
+Duplicate merge keeps body text outside the claims region without requiring
+the word MANUAL.
 """
 
 from __future__ import annotations
@@ -12,15 +14,21 @@ from dataclasses import dataclass, field
 from ..notes import NoteStore
 from ..transcripts import TranscriptStore
 from ..wiki import WikiPage, WikiStore
+from .instructions import load_policy
 from .standin import (
     CONFIRMED_ALIASES,
     draft_wiki_from_notes,
-    event_texts,
     judge_note_against_events,
 )
 
 CLAIMS_START = "<!-- dream:claims -->"
 CLAIMS_END = "<!-- /dream:claims -->"
+
+_STOP = {
+    "the", "a", "an", "of", "is", "on", "to", "and", "by", "via", "for", "in",
+    "at", "from", "with", "page", "wiki", "summary", "claims", "related",
+    "maintained", "incrementally", "dreaming", "memory", "notes", "see", "also",
+}
 
 
 @dataclass
@@ -31,6 +39,9 @@ class WikiUpsertResult:
     claims_checked: int = 0
     claims_flagged: int = 0
     preserved_manual: int = 0
+    instruction_mode: str = "shared_summary"
+    instruction_notes: list[str] = field(default_factory=list)
+    merge_reasons: list[dict] = field(default_factory=list)
 
 
 def _ensure_claims_region(body: str, claim_lines: list[str], related_lines: list[str]) -> str:
@@ -48,24 +59,37 @@ def _ensure_claims_region(body: str, claim_lines: list[str], related_lines: list
         inner = "\n".join([CLAIMS_START, *claim_lines, CLAIMS_END])
         new_body, n = pattern.subn(inner, body, count=1)
         if n:
-            # Refresh Related section lines that we own only if marked similarly —
-            # keep simple: leave Related outside markers alone if already present.
             return new_body
 
-    # Try replace an existing ## Claims section through next ## or EOF
     claims_sec = re.compile(r"(^##\s+Claims\s*\n)(.*?)(?=^##\s+|\Z)", re.M | re.S)
     if claims_sec.search(body):
-        replacement = "## Claims\n" + CLAIMS_START + "\n" + "\n".join(claim_lines) + "\n" + CLAIMS_END + "\n"
+        replacement = (
+            "## Claims\n"
+            + CLAIMS_START
+            + "\n"
+            + "\n".join(claim_lines)
+            + "\n"
+            + CLAIMS_END
+            + "\n"
+        )
         return claims_sec.sub(replacement, body, count=1)
 
-    # No claims section: append without deleting existing content.
     if body and not body.endswith("\n"):
         body += "\n"
     return body + "\n" + block
 
 
-def _merge_claim_lines(existing_body: str, new_lines: list[str]) -> list[str]:
-    """Union claim lines by note pointer or exact text; keep prior extras."""
+def _merge_claim_lines(
+    existing_body: str, new_lines: list[str], *, by_text: bool = False
+) -> list[str]:
+    """Union claim lines; keep prior extras.
+
+    by_text=False (incremental D2 update): key by notes: pointer, so a
+    corrected note replaces its earlier claim line on the same page.
+    by_text=True (duplicate-page merge): key by normalized line text, so two
+    different claims that cite the same note pointer are both kept, while an
+    identical line is not duplicated.
+    """
     existing: list[str] = []
     if CLAIMS_START in existing_body and CLAIMS_END in existing_body:
         inner = existing_body.split(CLAIMS_START, 1)[1].split(CLAIMS_END, 1)[0]
@@ -78,14 +102,15 @@ def _merge_claim_lines(existing_body: str, new_lines: list[str]) -> list[str]:
     by_key: dict[str, str] = {}
 
     def key(line: str) -> str:
+        if by_text:
+            return "text:" + " ".join(line.split())
         m = re.search(r"notes:[\w]+", line)
         return m.group(0) if m else line
 
     for ln in existing:
         by_key[key(ln)] = ln
     for ln in new_lines:
-        by_key[key(ln)] = ln  # newer note status/claim wins for same pointer
-    # Preserve order: old keys first, then new
+        by_key[key(ln)] = ln
     ordered: list[str] = []
     seen: set[str] = set()
     for ln in existing + new_lines:
@@ -102,7 +127,7 @@ def _new_page_body(title: str, claim_lines: list[str], related_lines: list[str])
         f"# {title}",
         "",
         "## Summary",
-        f"Maintained incrementally by Dreaming from memory notes.",
+        "Maintained incrementally by Dreaming from memory notes.",
         "",
         "## Claims",
         CLAIMS_START,
@@ -112,7 +137,6 @@ def _new_page_body(title: str, claim_lines: list[str], related_lines: list[str])
     if related_lines:
         parts += ["", "## Related", *related_lines]
     return "\n".join(parts) + "\n"
-
 
 
 def _outside_claims_lines(body: str) -> list[str]:
@@ -147,6 +171,7 @@ def _append_outside_claims(dst_body: str, src_body: str, alias: str) -> str:
         stripped = ln.strip()
         if stripped in present or stripped in dst_body:
             continue
+        # Skip pure heading duplicates of the alias title
         missing.append(ln)
         present.add(stripped)
     if not missing:
@@ -156,28 +181,133 @@ def _append_outside_claims(dst_body: str, src_body: str, alias: str) -> str:
     return dst_body + "\n## Merged from " + alias + "\n" + "\n".join(missing) + "\n"
 
 
-def _merge_duplicates(wiki: WikiStore, result: WikiUpsertResult) -> None:
-    """Merge pages that share a confirmed alias relationship."""
+def _tokens(text: str) -> set[str]:
+    return {
+        t
+        for t in re.findall(r"[a-z0-9]+", text.lower())
+        if t not in _STOP and len(t) > 2
+    }
+
+
+def _title_norm(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", title.lower())
+
+
+def discover_duplicate_pairs(wiki: WikiStore) -> list[tuple[str, str, str]]:
+    """Find obvious duplicate pages beyond confirmed aliases.
+
+    Returns (alias, canonical, reason).
+    Signals: confirmed aliases, explicit alias markers, identical titles,
+    high Jaccard with same title, shared non-empty source pointer sets.
+    NOT slug containment alone (contract vs contract-a must not merge).
+    """
     pages = {p.slug: p for p in wiki.list_pages()}
+    pairs: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(a: str, c: str, reason: str) -> None:
+        if a == c or a not in pages or c not in pages:
+            return
+        key = (a, c)
+        rev = (c, a)
+        if key in seen or rev in seen:
+            return
+        pairs.append((a, c, reason))
+        seen.add(key)
+
     for alias, canonical in CONFIRMED_ALIASES.items():
-        if alias in pages and canonical in pages:
-            src = pages[alias]
-            dst = pages[canonical]
-            # Move unique claim lines into canonical, then redirect + remove alias page.
-            merged_claims = _merge_claim_lines(dst.body, _merge_claim_lines(src.body, []))
-            # Keep alias body text that sits outside the claims region,
-            # whether or not it contains any particular marker word.
-            dst.body = _ensure_claims_region(dst.body, merged_claims, [])
-            dst.body = _append_outside_claims(dst.body, src.body, alias)
-            dst.sources = list(dict.fromkeys(dst.sources + src.sources))
-            wiki.upsert(dst)
-            wiki.rewrite_links(alias, canonical)
-            # Remove duplicate page file
-            path = wiki.page_path(alias)
-            if path.exists():
-                path.unlink()
-            result.merged_duplicates.append((alias, canonical))
-            wiki._refresh_graph()
+        add(alias, canonical, "confirmed_alias")
+
+    for slug, page in pages.items():
+        m = re.search(r"<!--\s*dream:alias-of:\s*([a-z0-9-]+)\s*-->", page.body, re.I)
+        if m:
+            add(slug, m.group(1), "explicit_alias_marker")
+        m2 = re.search(r"^aliases:\s*\[?([a-z0-9-]+)", page.body, re.I | re.M)
+        if m2:
+            add(slug, m2.group(1), "explicit_aliases_field")
+
+    by_title: dict[str, list[str]] = {}
+    for slug, page in pages.items():
+        tn = _title_norm(page.title or "")
+        if not tn:
+            continue
+        by_title.setdefault(tn, []).append(slug)
+    for tn, slugs in by_title.items():
+        if len(slugs) < 2:
+            continue
+        canon = sorted(slugs, key=lambda s: (len(s), s))[0]
+        for s in slugs:
+            if s != canon:
+                add(s, canon, f"identical_title:{tn}")
+
+    by_sources: dict[tuple[str, ...], list[str]] = {}
+    for slug, page in pages.items():
+        srcs = tuple(sorted({s for s in (page.sources or []) if s}))
+        if len(srcs) < 1:
+            continue
+        by_sources.setdefault(srcs, []).append(slug)
+    for srcs, slugs in by_sources.items():
+        if len(slugs) < 2:
+            continue
+        canon = sorted(slugs, key=lambda s: (len(s), s))[0]
+        for s in slugs:
+            if s != canon:
+                add(s, canon, "same_sources")
+
+    slugs = sorted(pages)
+    for i, a in enumerate(slugs):
+        pa = pages[a]
+        ta = _tokens((pa.title or "") + " " + pa.body[:400])
+        if len(ta) < 5:
+            continue
+        for b in slugs[i + 1 :]:
+            if a in b or b in a:
+                if _title_norm(pa.title or "") != _title_norm(pages[b].title or ""):
+                    continue
+            pb = pages[b]
+            tb = _tokens((pb.title or "") + " " + pb.body[:400])
+            if len(tb) < 5:
+                continue
+            inter = len(ta & tb)
+            union = len(ta | tb) or 1
+            jacc = inter / union
+            if jacc >= 0.85 and inter >= 5:
+                if _title_norm(pa.title or "") == _title_norm(pb.title or ""):
+                    if len(a) <= len(b):
+                        add(b, a, f"high_jaccard_same_title:{jacc:.2f}")
+                    else:
+                        add(a, b, f"high_jaccard_same_title:{jacc:.2f}")
+    return pairs
+
+def _merge_one(wiki: WikiStore, alias: str, canonical: str, result: WikiUpsertResult) -> None:
+    pages = {p.slug: p for p in wiki.list_pages()}
+    if alias not in pages or canonical not in pages:
+        return
+    src = pages[alias]
+    dst = pages[canonical]
+    merged_claims = _merge_claim_lines(
+        dst.body, _merge_claim_lines(src.body, [], by_text=True), by_text=True
+    )
+    dst.body = _ensure_claims_region(dst.body, merged_claims, [])
+    dst.body = _append_outside_claims(dst.body, src.body, alias)
+    dst.sources = list(dict.fromkeys(dst.sources + src.sources))
+    wiki.upsert(dst, writer='dream:wiki_upsert')
+    wiki.rewrite_links(alias, canonical)
+    path = wiki.page_path(alias)
+    if path.exists():
+        path.unlink()
+    result.merged_duplicates.append((alias, canonical))
+    wiki._refresh_graph()
+
+
+def _merge_duplicates(wiki: WikiStore, result: WikiUpsertResult) -> None:
+    """Merge confirmed aliases and other obvious duplicate pages."""
+    for item in discover_duplicate_pairs(wiki):
+        alias, canonical, reason = item[0], item[1], item[2] if len(item) > 2 else "unknown"
+        before = len(result.merged_duplicates)
+        _merge_one(wiki, alias, canonical, result)
+        if len(result.merged_duplicates) > before:
+            result.merge_reasons.append({"alias": alias, "canonical": canonical, "reason": reason})
 
 
 def _check_claims_against_sources(
@@ -191,6 +321,7 @@ def _check_claims_against_sources(
     for page in wiki.list_pages():
         for m in re.finditer(r"\(.*?\)\s+(.*?)\s+→\s+(notes:[\w]+)", page.body):
             claim, pointer = m.group(1).strip(), m.group(2)
+            _ = claim
             note_id = pointer.split(":", 1)[1]
             note = notes.get(note_id)
             result.claims_checked += 1
@@ -204,14 +335,13 @@ def _check_claims_against_sources(
                         events.append(ev)
             if not events:
                 continue
-            # Use note.claim (canonical) vs events
             verdict = judge_note_against_events(note, events)
             if verdict.contradicted:
                 result.claims_flagged += 1
                 flag = f"<!-- dream:source-check fail: {verdict.reason} -->"
                 if flag not in page.body:
                     page.body += f"\n{flag}\n"
-                    wiki.upsert(page)
+                    wiki.upsert(page, writer='dream:wiki_upsert')
 
 
 def run_wiki_upsert(
@@ -221,7 +351,15 @@ def run_wiki_upsert(
 ) -> WikiUpsertResult:
     result = WikiUpsertResult()
     committed = notes.list_committed()
-    drafts = draft_wiki_from_notes(committed)
+    policy = load_policy(wiki.root)
+    result.instruction_mode = policy.mode
+    result.instruction_notes = list(policy.notes)
+    drafts = draft_wiki_from_notes(
+        committed,
+        mode=policy.mode,
+        require_verbatim=policy.require_verbatim,
+        prefer_single_writer=policy.prefer_single_writer,
+    )
 
     for d in drafts:
         existing = wiki.get(d["slug"])
@@ -230,11 +368,11 @@ def run_wiki_upsert(
         sources = list(d["sources"])
 
         if existing:
-            if "MANUAL" in existing.body or "MANUAL EDIT" in existing.body:
+            # Count preservation whenever prior body had non-claims content
+            if _outside_claims_lines(existing.body):
                 result.preserved_manual += 1
             claim_lines = _merge_claim_lines(existing.body, claim_lines)
             new_body = _ensure_claims_region(existing.body, claim_lines, related_lines)
-            # If related lines not present and we have some, append once
             for rel in related_lines:
                 if rel not in new_body:
                     if "## Related" not in new_body:
@@ -252,17 +390,24 @@ def run_wiki_upsert(
                 id=existing.id,
             )
         else:
+            body = _new_page_body(d["title"], claim_lines, related_lines)
+            if d.get("verbatim_block"):
+                body = body.replace(
+                    "## Summary\n",
+                    "## Summary\n\n## Terms (verbatim)\n\n",
+                    1,
+                )
             page = WikiPage(
                 slug=d["slug"],
                 title=d["title"],
-                body=_new_page_body(d["title"], claim_lines, related_lines),
+                body=body,
                 sources=sources,
                 entity_type=d.get("entity_type", "concept"),
-                owners=["dream:wiki_upsert"],
-                write_mode="single_writer",
+                owners=list(d.get("owners") or ["dream:wiki_upsert"]),
+                write_mode=str(d.get("write_mode") or "single_writer"),
             )
 
-        wiki.upsert(page)
+        wiki.upsert(page, writer='dream:wiki_upsert')
         result.pages_written += 1
         result.slugs.append(page.slug)
 

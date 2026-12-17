@@ -16,6 +16,11 @@ from typing import Any
 from . import frontmatter
 from .paths import MemoryRoot
 
+
+class WikiWriteDenied(RuntimeError):
+    """Raised when owners/write_mode blocks a write."""
+
+
 WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 
 
@@ -74,7 +79,33 @@ class WikiStore:
     def page_path(self, slug: str) -> Path:
         return self.root.wiki_pages / f"{slug}.md"
 
-    def upsert(self, page: WikiPage) -> WikiPage:
+    def upsert(self, page: WikiPage, *, writer: str | None = None) -> WikiPage:
+        """Write a page. Enforces owners / write_mode when an existing page sets them.
+
+        Omitting writer does NOT grant ownership. When an existing page has
+        owners and write_mode=single_writer, the caller must pass an allowed
+        writer explicitly (dreaming passes writer='dream:wiki_upsert').
+        """
+        existing = self.get(page.slug)
+        if existing:
+            owners = list(existing.owners or [])
+            mode = existing.write_mode or "single_writer"
+            if mode == "single_writer" and owners:
+                if writer is None:
+                    raise WikiWriteDenied(
+                        f"write_mode=single_writer owners={owners} "
+                        f"requires explicit writer= (omitting writer is not allowed)"
+                    )
+                allowed = set(owners) | {"dream:wiki_upsert", "agent:coordinator"}
+                if writer not in allowed:
+                    raise WikiWriteDenied(
+                        f"write_mode=single_writer owners={owners} "
+                        f"denied writer={writer!r} for page {page.slug!r}"
+                    )
+            if not page.owners and owners:
+                page.owners = owners
+            if not page.write_mode:
+                page.write_mode = mode
         path = self.page_path(page.slug)
         path.write_text(page.to_markdown(), encoding="utf-8")
         page.path = path

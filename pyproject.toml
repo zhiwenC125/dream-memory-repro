@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dream-memory"
+version = "0.2.0"
+description = "Runnable reproduction of Claude Code Dream memory (four layers + offline Dreaming)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "dream-memory-repro" }]
+dependencies = []
+
+[project.scripts]
+memory-dream = "dream_memory.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dream_memory*"]

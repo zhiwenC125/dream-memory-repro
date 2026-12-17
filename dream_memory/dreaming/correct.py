@@ -2,6 +2,7 @@
 
 Uses ordinary transcript text, not only fixture annotation fields.
 Notes without source pointers still get checked by searching transcripts.
+Judgment goes through a pluggable adapter (default: offline rules, not Claude).
 """
 
 from __future__ import annotations
@@ -11,7 +12,8 @@ from dataclasses import dataclass, field
 
 from ..notes import Note, NoteStore
 from ..transcripts import Event, TranscriptStore
-from .standin import event_texts, judge_note_against_events
+from .adapters import JudgeAdapter, get_default_judge
+from .standin import event_texts
 
 
 @dataclass
@@ -19,12 +21,16 @@ class CorrectResult:
     checked: int = 0
     corrected: int = 0
     patches: list[dict] = field(default_factory=list)
+    judge: str = "offline"
 
 
 def _query_tokens(claim: str) -> list[str]:
-    stop = {"the", "a", "an", "of", "is", "on", "to", "and", "by", "via", "for", "in"}
+    stop = {
+        "the", "a", "an", "of", "is", "on", "to", "and", "by", "via", "for", "in",
+        "east", "west", "north", "south", "left", "right", "side",
+    }
     toks = re.findall(r"[A-Za-z0-9]+", claim.lower())
-    return [t for t in toks if t not in stop and len(t) > 2][:6]
+    return [t for t in toks if t not in stop and len(t) > 2][:8]
 
 
 def _gather_events(
@@ -50,7 +56,6 @@ def _gather_events(
 
     for src in note.sources:
         if src.startswith("transcript:"):
-            # Prefer resolving via cache when possible.
             rest = src[len("transcript"):].lstrip(":")
             if "#" in rest:
                 sid, eid = rest.split("#", 1)
@@ -76,24 +81,27 @@ def _gather_events(
                     add(e)
                     break
 
+    # Fallback scan: any shared content token in ordinary transcript text.
+    # No domain-specific place vocabulary.
     if not events and tokens:
-        claim_l = note.claim.lower()
         for path in sorted(transcripts.root.transcripts.glob("*.jsonl")):
             for e in session_events(path.stem):
                 blob = " ".join(event_texts(e)).lower()
-                if any(t in blob for t in tokens) or any(
-                    w in blob
-                    for w in ("pokecenter", "pokécenter", "mt. moon", "moon")
-                    if w in claim_l
-                ):
+                if any(t in blob for t in tokens):
                     add(e)
                     if len(events) >= 20:
                         return events
     return events
 
 
-def run_correct(notes: NoteStore, transcripts: TranscriptStore) -> CorrectResult:
-    result = CorrectResult()
+def run_correct(
+    notes: NoteStore,
+    transcripts: TranscriptStore,
+    *,
+    judge: JudgeAdapter | None = None,
+) -> CorrectResult:
+    adapter = judge or get_default_judge()
+    result = CorrectResult(judge=type(adapter).__name__)
     session_cache: dict[str, list[Event]] = {}
 
     for note in notes.list_committed():
@@ -102,7 +110,7 @@ def run_correct(notes: NoteStore, transcripts: TranscriptStore) -> CorrectResult
         if not events:
             continue
 
-        verdict = judge_note_against_events(note, events)
+        verdict = adapter.judge_note(note, events)
         if not verdict.contradicted or not verdict.correction:
             continue
 
@@ -115,17 +123,14 @@ def run_correct(notes: NoteStore, transcripts: TranscriptStore) -> CorrectResult
         note.evidence = (
             (note.evidence + "\n" if note.evidence else "")
             + f"- Dreaming correction: {verdict.reason}\n"
-            + f"- Prior claim: {old_claim}\n"
-            + f"- Sources: {', '.join(note.sources)}"
         )
-        note.promote_score = max(note.promote_score, 1.0)
         notes.save(note)
         result.corrected += 1
         result.patches.append(
             {
                 "note_id": note.id,
-                "old_claim": old_claim,
-                "new_claim": note.claim,
+                "old": old_claim,
+                "new": note.claim,
                 "reason": verdict.reason,
             }
         )

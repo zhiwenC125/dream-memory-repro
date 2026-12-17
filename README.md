@@ -1,10 +1,10 @@
 # Dream memory 复现（Claude Agent Memory + Dreaming）
 
-> **这是什么：** 一个最小、可在本地离线运行的复现，目标是把 Anthropic Engineering 文章 [*The components of agent memory*](https://www.anthropic.com/research/components-of-agent-memory)（Lance Martin，2026-11-06）里讲的 **四层 agent 记忆** 和 **离线 Dreaming（做梦式整理）** 做成能跑起来的代码。
-> **这份 README 依据：** 本目录下的实际代码（`dream_memory/`、`demo/`、`tests/`）和 `IMPLEMENTATION.md`，以及拆解材料 `/workspace/claude-memory/Claude-Agent-Memory-拆解与架构复现方案.md`、`/workspace/claude-memory/article-breakdown.md`。
-> **版本状态：** 本文按 2026-12-17 11:22（北京时间）左右的代码写成。代码之后如果有改动，以代码为准。
+> **这是什么：** 在上一轮最小复现之上补齐的**全量工程复现**，可在本地离线运行。目标是把 Anthropic Engineering 文章 [*The components of agent memory*](https://www.anthropic.com/research/components-of-agent-memory)（Lance Martin，2026-11-06）里讲的 **四层 agent 记忆** 和 **离线 Dreaming（做梦式整理）** 做成能跑起来的工程。它**不是** Claude Dreaming 的逐行完整复现，也**不是** Claude Code 的源码。
+> **这份 README 依据：** 本目录下的实际代码（`dream_memory/`、`demo/`、`tests/`、`pyproject.toml`）、`FULL-REPRO.md`、`IMPLEMENTATION.md`，以及拆解材料 `/workspace/claude-memory/Claude-Agent-Memory-拆解与架构复现方案.md`、`/workspace/claude-memory/article-breakdown.md`。
+> **版本状态：** 本文按 2026-12-17 12:40 前后（北京时间）的全量复现代码写成。代码之后如果有改动，以代码为准。
 
-**关于名字：** 任务里叫它“Claude Code 的 Dream memory”。原文中 “dreaming” 指的是 Claude 的 agent 记忆在空闲时离线整理记忆的过程；原文提到 Claude Code 的，是它的 auto memory 只把 `MEMORY.md` 的前 200 行或 25 KB 加载进每次会话，这一条在本项目里用作**顶层注入的容量上限**。本项目复现的是文章描述的记忆机制，**不是** Claude Code 的源码，也不依赖 Claude Code。
+**关于名字：** 任务里叫它“Claude Code 的 Dream memory”。原文中 “dreaming” 指的是 Claude 的 agent 记忆在空闲时离线整理记忆的过程；原文提到 Claude Code 的，是它的 auto memory 只把 `MEMORY.md` 的前 200 行或 25 KB 加载进每次会话，这一条在本项目里用作**顶层注入的容量上限**。本项目复现的是文章描述的记忆机制，并且是在上一轮最小复现上补齐的全量工程复现。它**不是** Claude Dreaming 的逐行完整复现，**不是** Claude Code 的源码，也不依赖 Claude Code。
 
 ---
 
@@ -17,7 +17,7 @@
 - [五、安装](#五安装)
 - [六、运行](#六运行)
 - [七、目录说明](#七目录说明)
-- [八、当前没做的部分](#八当前没做的部分)
+- [八、边界与未完全对齐 Claude 的部分](#八边界与未完全对齐-claude-的部分)
 - [九、待核对清单](#九待核对清单)
 - [十、参考材料](#十参考材料)
 
@@ -30,12 +30,15 @@
 - **会话中在线写**：Agent 干活时，把当时觉得重要的观察写成**记忆笔记**。好处是马上能用；坏处是会分心，而且是按“当下”的判断写的，可能一开始就写错，或者后来情况变了笔记就过时了。
 - **空闲时离线整理（Dreaming）**：在会话之间回头看原始记录（transcript），纠正错的笔记、把笔记整理成更好查的形式（比如 wiki）、决定哪些内容值得在下次会话开始时直接放进上下文。
 
+上一轮先做了一个最小复现：四层存储、在线会话，以及一次离线 Dreaming。这一轮在那个基础上补成全量工程复现，加上了 D4 指令演化、并发写治理、回滚、调度、命令行和 TF-IDF 索引等。补齐的是工程能力，不是把 Claude 的 Dreaming 逐行搬过来。
+
 这个项目用 Python 标准库实现了：
 
 1. **四层记忆的存储**：transcript 日志、记忆笔记、wiki 页面、每次会话预加载的 `MEMORY.md`。
-2. **在线会话接口**：会话开始时加载 `MEMORY.md`（按预算裁剪），会话中记录事件、起草和提交笔记、跨层搜索。
-3. **一次离线 Dreaming**：先做快照，然后依次纠错、补缺口、建/更新 wiki、再补缺口、把已验证的笔记提升到 `MEMORY.md`，最后写审计记录。
-4. **一个端到端 demo**：模拟原文 Pokémon 里 Mt. Moon 的纠错例子。上一次会话写了一条方位写反的笔记；Dreaming 对照 transcript 把它改对；下一次会话读到的就是改对之后的记忆。
+2. **在线会话接口**：会话开始时加载 `MEMORY.md`（按预算裁剪，预算可读 `meta/budgets.json`），会话中记录事件、起草和提交笔记、跨层搜索。
+3. **一次离线 Dreaming**：先做快照，然后依次纠错、补缺口、建/更新 wiki、再补缺口、把已验证的笔记提升到 `MEMORY.md`，最后写审计记录。有评测失败信号时还会跑 D4。
+4. **全量工程补齐**：D4 目标导向的指令演化、多 Agent 并发写治理、快照回滚、idle / scheduled / event 调度、命令行入口，以及本地 TF-IDF 索引。细节和边界见 `FULL-REPRO.md` 与第八节。
+5. **端到端 demo**：`demo/run_demo.py` 模拟原文 Pokémon 里 Mt. Moon 的纠错例子。上一次会话写了一条方位写反的笔记；Dreaming 对照 transcript 把它改对；下一次会话读到的就是改对之后的记忆。另有 `demo/run_d4_demo.py` 演示 D4。
 
 **重要限制：** 原文里 Dreaming 的判断是 Claude 模型做的。本项目为了不用 API key、不联网，把需要“判断”的步骤（判断笔记是否和 transcript 矛盾、怎么把笔记分组写成 wiki、断链该改指向哪个页面）换成了 `dream_memory/dreaming/standin.py` 里的**确定性规则**。所以它演示的是**流程和数据怎么流动**，不代表模型级的纠错或整理质量，也不复现原文里的任何基准分数。
 
@@ -136,7 +139,7 @@ E  D5 补缺口（第二遍）：再修一次断链。无法确认是同一文�
 F  D3 提升：用已验证且带来源的笔记重建 MEMORY.md，wiki 页面列进 Memory Index；超出预算的笔记
          不写正文，只在 Memory Index 里留一行 “(demoted) … → notes:…”
 G  写审计：dreaming/audits/{run_id}.json 和 {run_id}.diff.md
-   （D4 目标指令演化没有运行，审计里会写明这一点）
+   （有评测失败信号时跑 D4；否则审计注明 skipped。指令在 meta/wiki_build_instructions.md，D2 会读取。）
 ```
 
 几点说明：
@@ -145,8 +148,8 @@ G  写审计：dreaming/audits/{run_id}.json 和 {run_id}.diff.md
   - D1 会读 transcript 事件的普通 `text`，也会读 `ground_truth` / `fact` / `correct_claim`。笔记没有来源指针时，会在已有 transcript 里查找依据。判定仍限于“笔记和依据提到同样的对象、但方向相反”（east/west、north/south、left/right、above/below），所以**不是通用的事实核查**。
   - D5 的断链修复只靠一张已确认的别名表（如 `escrow-agreement → buyer-form-escrow-agreement`、`mt-moon-entrance → mt-moon`）。不再用 slug 包含关系改指向。无法确认是同一文档时保持断链，也不新建没有来源的占位页。
 - **D2 改为增量维护**：再次运行 dreaming 时，只更新页面里 `<!-- dream:claims -->` 管理的主张区，页面其余正文（包括手工改动）会保留。重复页只在已确认别名关系时合并。说法会对照来源做检查，冲突时加上标记。这仍是规则替身，不是模型逐页编辑。
-- **有快照，但没有回滚命令**：每次运行都会保存快照，但代码里没有从快照恢复的函数或命令。方案里的 `memory-dream rollback` 是【复现建议】，尚未实现。
-- **没有自动触发**：代码里没有空闲检测、定时任务或事件触发。方案里“空闲 15 分钟 / 每天 3 点 / 事件防抖”等触发参数都是【复现建议】，原文也没有给出 Dreaming 的触发时机和频率数值。当前只能由 demo 或你自己的代码显式调用 `run_dreaming`。
+- **快照与回滚**【已实现】：每次 dreaming 先快照；`rollback_from_snapshot` / `memory-dream rollback` 可恢复，并在回滚前写入 `pre_rollback_*` 快照以便撤销。
+- **调度**【已实现】：DreamScheduler 支持 idle / scheduled / event；任务状态写入 dreaming/queue/{pending,running,done,failed}/；同一 memory-root 默认单飞（含直接 run_dreaming）。具体间隔数值仍可按部署配置。
 
 ---
 
@@ -154,15 +157,16 @@ G  写审计：dreaming/audits/{run_id}.json 和 {run_id}.diff.md
 
 **【已实现 / 本机核对过】**
 
-- **依赖**：只用 Python 3 标准库，另需标准库 `sqlite3` 带 FTS5。不需要 `pip install`，不需要 API key，不联网。
-- **本机环境**：Python 3.13.5，FTS5 可用。**【待核对】** 最低支持的 Python 版本没有在代码里声明（没有 `pyproject.toml`、`requirements.txt` 或 `setup.py`），换环境时请确认 FTS5 可用。
+- **依赖**：运行时只用 Python 3 标准库，另需标准库 `sqlite3` 带 FTS5。不需要 API key，不联网。`pyproject.toml` 的运行依赖为空。
+- **最低版本**：`pyproject.toml` 声明 `requires-python >=3.10`。换环境时请确认 FTS5 可用。本机核对环境是 Python 3.13.5。
+- **命令行 `memory-dream`**：这个命令由 `pyproject.toml` 的 `[project.scripts]` 注册，入口是 `dream_memory.cli:main`。要把它装进环境，可以在项目根目录执行 `pip install -e .`（这一步会用到 setuptools）。不安装也可以直接用 `python3 -m dream_memory`，效果相同。当前环境的 PATH 里没有 `memory-dream`，所以下面的命令行示例用模块方式写。
 - **获取代码**：之后会提交到用户的 GitHub，仓库地址和 clone 方式**【待核对】**。现在直接在 `/workspace/dream-memory/` 下运行即可。
 
 ---
 
 ## 六、运行
 
-以下命令都在项目根目录 `/workspace/dream-memory/` 下执行，并且都在本机实际跑通过（见下方“本机运行结果”）。
+以下命令都在项目根目录 `/workspace/dream-memory/` 下执行。
 
 ### 1. 跑端到端 demo
 
@@ -184,11 +188,42 @@ demo 会做这些事：
 python3 -m unittest discover -s tests -v
 ```
 
-测试用的是标准库 `unittest`，当前有 5 个测试文件，共 16 个测试：预算裁剪（`test_budget.py`）、会话 → Dreaming → 新会话的完整流程和 “verified 必须有来源”（`test_loop.py`）、wiki 断链别名修复（`test_gap_and_wiki.py`）、预算不够时把笔记降级为索引指针（`test_promote_budget.py`），以及核对探测的回归（`test_review_probes.py`：普通 transcript 文本纠错、无来源笔记纠错、wiki 保留手工改动、不误改 `[[contract]]`、250/400 条笔记溢出后仍保留规则和可用索引）。
+测试用的是标准库 `unittest`。当前 `tests/` 里有 12 个测试文件，覆盖预算、会话到 Dreaming 的完整流程、断链别名、提升与预算、全量复现的 D4 / 并发 / 回滚 / 调度 / 命令行 / TF-IDF，以及后续复核补上的回归。
 
-### 3. 在自己的代码里调用
+### 3. 命令行入口
 
-当前**没有命令行工具**（方案里的 `memory-dream ...` 命令是【复现建议】，尚未实现）。要用的话在 Python 里直接调用，例如：
+**【已实现】** 两个入口走同一套命令：
+
+```bash
+python3 -m dream_memory --help
+python3 -m dream_memory.cli --help
+memory-dream --help
+```
+
+`python3 -m dream_memory` 会调用 `dream_memory.cli`。`memory-dream` 是安装后的命令名；没安装时用前面两种模块方式即可。
+
+子命令：
+
+```bash
+python3 -m dream_memory dream --root PATH
+python3 -m dream_memory rollback --root PATH --list
+python3 -m dream_memory rollback --root PATH --snapshot ID
+python3 -m dream_memory prune --root PATH
+python3 -m dream_memory schedule idle|scheduled|event --root PATH
+python3 -m dream_memory d4 --root PATH [--apply] [--rebuild]
+python3 -m dream_memory index --root PATH
+```
+
+- `dream`：跑一次离线 Dreaming。
+- `rollback`：列出快照，或按快照恢复。
+- `prune`：归档或删除过期 wiki 页。
+- `schedule`：按 idle、scheduled 或 event 触发。
+- `d4`：根据评测失败做目标导向的指令演化。
+- `index`：重建本地 TF-IDF 索引。这不是神经 embedding。
+
+### 4. 在自己的代码里调用
+
+Python API 示例：
 
 ```python
 from dream_memory.session import Session
@@ -204,16 +239,13 @@ s.close()
 report = run_dreaming("my-memory-root", goals=["..."])  # 离线 Dreaming
 ```
 
-**【待核对】** 如果之后加了 CLI、打包配置或别的入口，这一节要按新代码更新。
-
 ### 本机运行结果
 
-2026-12-17 11:21（北京时间）左右，在 `/workspace/dream-memory/` 的一份临时副本上运行（为了不改动原目录里的 demo 输出）：
+全量复现之后，`python3 -m unittest discover -s tests` 的结果是 **59/59 通过**。这是对当前代码的复跑结果，不是上一轮最小复现时的 9 个测试。
 
-- `python3 -m unittest discover -s tests -v`：9 个测试全部通过。
-- `python3 demo/run_demo.py`：D1 检查 2 条笔记、纠正 1 条（west → east）；D5 第二遍把 1 条断链 `mt-moon-entrance → mt-moon` 修好，断链数从 1 变成 0；D3 之后 `MEMORY.md` 为 19 行 / 550 字节，在预算内；会话 B 开始时加载了这份 `MEMORY.md`；最后输出 `DEMO OK`。
+`FULL-REPRO.md` 还记录了 `python3 demo/run_demo.py` 输出 `DEMO OK`，以及 `python3 demo/run_d4_demo.py` 输出 `D4 DEMO OK`。
 
-这些只是本机这一次的结果，代码改动后需要重新运行确认。
+代码再改之后，提交前应重新运行测试。
 
 ---
 
@@ -223,35 +255,45 @@ report = run_dreaming("my-memory-root", goals=["..."])  # 离线 Dreaming
 
 ```text
 dream-memory/
-├── IMPLEMENTATION.md              # 实现说明（英文），写给检查和写文档的成员
-├── review-checklist.md            # 机制检查清单
 ├── README.md                      # 本说明文档
+├── FULL-REPRO.md                  # 全量复现的改动、命令和边界
+├── IMPLEMENTATION.md              # 较早的实现说明
+├── review-checklist.md            # 机制检查清单
+├── pyproject.toml                 # 打包配置；注册命令 memory-dream；requires-python >=3.10
 ├── dream_memory/                  # 核心代码包
 │   ├── __init__.py
+│   ├── __main__.py                # python -m dream_memory
+│   ├── cli.py                     # 命令行：dream / rollback / prune / schedule / d4 / index
 │   ├── paths.py                   # memory-root 目录布局，初始化目录和默认文件
-│   ├── budget.py                  # L3 预算：200 行 / 25 KB 的裁剪与检查
+│   ├── budget.py                  # L3 预算：读取 meta/budgets.json，按 200 行 / 25 KB 裁剪
 │   ├── frontmatter.py             # 简易 frontmatter 解析/写出（只用标准库）
 │   ├── transcripts.py             # L0：JSONL 事件日志 + SQLite FTS5 索引
 │   ├── notes.py                   # L1：笔记、状态、草稿 → 提交
 │   ├── wiki.py                    # L2：wiki 页面、[[链接]] 图、断链、改指向
 │   ├── injected.py                # L3：MEMORY.md 的加载和重建
 │   ├── session.py                 # 在线会话接口
+│   ├── vector_index.py            # 本地 TF-IDF 索引（不是神经 embedding）
 │   └── dreaming/
 │       ├── __init__.py
-│       ├── pipeline.py            # Dreaming 编排：快照 → D1 → D5 → D2 → D5 → D3 → 审计
+│       ├── pipeline.py            # Dreaming 编排：快照 → D1 → D5 → D2 → D5 → D3 → 审计，必要时 D4
 │       ├── correct.py             # D1 纠错
 │       ├── wiki_upsert.py         # D2 建/更新 wiki
 │       ├── promote.py             # D3 提升到 MEMORY.md
 │       ├── gap_fill.py            # D5 补缺口
-│       └── standin.py             # 代替模型判断的确定性规则
+│       ├── standin.py             # 代替模型判断的确定性规则
+│       ├── adapters.py            # 离线规则判断，以及可选的 HTTP 模型判断
+│       ├── goal_evolve.py         # D4 目标导向的指令演化
+│       ├── failure_reflect.py     # D4 用的失败反思
+│       ├── instructions.py        # wiki 构建指令的读取、保存和历史
+│       ├── governance.py          # 并发写：文件锁、比较交换、提案队列
+│       ├── prune.py               # wiki 清理
+│       ├── rollback.py            # 从快照恢复
+│       └── scheduler.py           # idle / scheduled / event 调度
 ├── demo/
 │   ├── run_demo.py                # 端到端 demo
+│   ├── run_d4_demo.py             # D4 demo
 │   └── memory-root/               # demo 运行后生成的记忆目录（输出）
-└── tests/
-    ├── test_budget.py
-    ├── test_loop.py
-    ├── test_gap_and_wiki.py
-    └── test_promote_budget.py
+└── tests/                         # 12 个测试文件，当前共 59 个测试
 ```
 
 ### memory-root 记忆目录（demo 运行后的样子）
@@ -276,48 +318,55 @@ demo/memory-root/
 │       ├── links.json
 │       └── broken-links.json
 └── dreaming/
-    ├── queue/{pending,running,done,failed}/   # 已建目录，当前代码没有往里放任务
+    ├── queue/{pending,running,done,failed}/   # 调度任务状态；proposals/ 为并发写提案
     ├── snapshots/{run_id}/                    # 运行前的快照（MEMORY.md、notes、wiki、meta）
     └── audits/{run_id}.json、{run_id}.diff.md # 审计记录
 ```
 
 补充说明：
 
-- `meta/budgets.json` 会在初始化时写入，但当前代码的预算检查用的是 `budget.py` 里的常量（200 行 / 25600 字节），**不会读取这个文件**。
-- 方案推荐的目录树里还有 `notes/by-topic/`、`locks/`、`meta/entity-ownership.json`、`meta/access-stats.jsonl`、`trash/` 等，那是【复现建议】，当前代码没有这些。
+- meta/budgets.json 会在初始化时写入；BudgetLimits.from_root / InjectedStore 会读取 injected.max_lines / max_bytes（缺省回退 200/25600）。
+- 已有 `dreaming/locks/`、`meta/entity-ownership.json`、调度 queue；`notes/by-topic/`、`trash/`、`access-stats.jsonl` 等仍属可选。
 - demo 输出里的笔记 ID 和 run ID 每次运行都会变。
 
 ---
 
-## 八、当前没做的部分
+## 八、边界与未完全对齐 Claude 的部分
 
-以下内容来自 `IMPLEMENTATION.md` 和对代码的核对：
+上一轮缺口已在全量复现中补齐（详见 FULL-REPRO.md）。仍须如实说明的边界：
 
-- **D4 目标导向的指令演化**：没有实现，审计里只留了一句说明。
-- **多 Agent 并发写治理**：方案建议的单实体单页、单写者、逐字校验、锁和归并队列（R1–R4，均为【复现建议】）没有实现；wiki 页面里虽然有 `owners`、`write_mode` 字段，但没有强制执行。
-- **真实模型**：纠错、wiki 起草、断链修复都用确定性规则代替，没有接入 LLM。
-- **向量索引**：没有 embedding 索引。
-- **调度**：没有空闲、定时或事件触发。
-- **回滚**：有快照，没有恢复功能。
-- **命令行工具和打包配置**：没有。
-- **范围之外**：原文明确把 compaction（压缩摘要）和权重学习排除在 agent memory 之外，本项目也不做。
-- **纠错替身的场景限制**：本地替身的纠错主要识别 demo 场景（Pokémon / Mt. Moon）里的方向冲突。场景外结构相似的 east/west 矛盾可能不会被纠正。
-- **重复页合并范围**：只合并已确认别名关系的页面，不会发现任意重复页。
-- **Wiki 没有 prune**：不会删减过时页面或主张。
-- **不是完整复现**：本项目是最小可运行复现，**不是**对 Claude Dreaming 的完整复现。
+- 离线替身不是 Claude：默认 OfflineRuleJudge；设 DREAM_MEMORY_LLM_URL 才走 HTTP 模型。
+- D4 再评估是启发式：不复现 Harvey LAB 41/57 或 57/57（原文数字，非本项目结果）。
+- 向量索引：stdlib TF-IDF（meta/vector_index.json），不是神经 embedding；transcript 主路径仍是 SQLite FTS5。
+- 并发治理：文件锁 + CAS + 提案队列。
+- 断链只重定向确认别名；不做 compaction / 权重学习。
+- 不是对 Claude Dreaming 的逐行完整复现。
 
----
+已实现：D4（D2 读指令）、R1-R4、owners/write_mode 强制、通用方向纠错、重复页合并、prune、回滚、调度单飞、CLI/pyproject、budgets.json。
+
+
+
+- **F5 孤立页边界**：无来源、无入链但带 claim 的孤立页不会自动归档（即使 require_sources_for_keep=True），因为无法可靠区分 Dreaming 生成页和人工页，自动归档可能误删人工页。可人工加 <!-- dream:stale --> 后再 prune。详见 FULL-REPRO.md 第九节。
+
+
+- **替身边界：朝向措辞**：目前只识别 faces、facing、overlooks、fronts 等朝向动词，不覆盖 looks onto 这类说法。
+- **替身边界：路线措辞**：只有命中已识别路线词的路线句才会被跳过。列表之外的说法，例如 Cross to ...、Use the ... entrance，仍可能被改写。
+- **替身边界：主语位置**：主语判断依赖英文语序。主语不在系动词或朝向动词之前，或者主语里没有可识别的实体名时，可能漏纠。复核里观察到的例子包括句首的朝向动词（Facing Driftmere Strand on the south side is the ice house.）和代词主语（It faces the south side of Driftmere Strand.）。
+- 以上几条是离线规则替身的边界，本轮不扩展为通用语义判断。
 
 ## 九、待核对清单
 
-代码还可能继续改，下面这些需要之后再确认：
+下面这些已经能按当前代码确定，不再列为待确认：
 
-1. GitHub 仓库地址、clone 命令、许可证文件。
-2. 最低 Python 版本要求（当前没有声明）。
-3. 是否会新增命令行工具、`pyproject.toml` 或其他运行入口；如有，第六节要更新。
-4. `meta/budgets.json` 之后是否会真正被读取。
-5. 是否会补上回滚、调度、D4、并发治理。
-6. 测试数量和 demo 输出会随代码变化，提交前应重新运行第六节的两条命令。
+- 命令行入口已经有了：`memory-dream`，以及 `python3 -m dream_memory`、`python3 -m dream_memory.cli`。
+- `pyproject.toml` 已经有了，并声明 `requires-python >=3.10`。
+- `meta/budgets.json` 会被读取：`BudgetLimits.from_root` 读取其中的 `injected.max_lines` / `max_bytes`，缺省时回退到 200 行 / 25600 字节。
+- 回滚、调度、D4、并发治理已经实现。边界见第八节与 `FULL-REPRO.md`。
+
+仍待确认的只有：
+
+1. GitHub 仓库地址和 clone 命令。`pyproject.toml` 写了许可证为 MIT，但目录里没有单独的许可证文件。
+2. 测试数量和 demo 输出会随代码变化。提交前应重新运行 `python3 -m unittest discover -s tests`。
 
 ---
 
@@ -326,4 +375,5 @@ demo/memory-root/
 - 原文：[*The components of agent memory*](https://www.anthropic.com/research/components-of-agent-memory)，本地副本 `/workspace/claude-memory/source-article.md`
 - 中文拆解：`/workspace/claude-memory/article-breakdown.md`
 - 架构复现方案：`/workspace/claude-memory/Claude-Agent-Memory-拆解与架构复现方案.md`
+- 本项目全量复现说明：`FULL-REPRO.md`
 - 本项目实现说明：`IMPLEMENTATION.md`

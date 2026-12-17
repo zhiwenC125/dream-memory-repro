@@ -86,6 +86,18 @@ class MemoryRoot:
     def dream_snapshots(self) -> Path:
         return self.dreaming / "snapshots"
 
+    @property
+    def dream_locks(self) -> Path:
+        return self.dreaming / "locks"
+
+    @property
+    def wiki_archive(self) -> Path:
+        return self.wiki / "_archive"
+
+    @property
+    def entity_ownership(self) -> Path:
+        return self.meta / "entity-ownership.json"
+
     def ensure_layout(self) -> None:
         for p in (
             self.meta,
@@ -95,12 +107,15 @@ class MemoryRoot:
             self.notes_by_date,
             self.wiki_pages,
             self.wiki_graph,
+            self.wiki_archive,
             self.dream_queue / "pending",
             self.dream_queue / "running",
             self.dream_queue / "done",
             self.dream_queue / "failed",
+            self.dream_queue / "proposals",
             self.dream_audits,
             self.dream_snapshots,
+            self.dream_locks,
         ):
             p.mkdir(parents=True, exist_ok=True)
 
@@ -143,3 +158,6 @@ class MemoryRoot:
 
         if not self.wiki_broken.exists():
             self.wiki_broken.write_text("[]\n", encoding="utf-8")
+
+        if not self.entity_ownership.exists():
+            self.entity_ownership.write_text("{}\n", encoding="utf-8")

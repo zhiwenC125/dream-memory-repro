@@ -89,7 +89,7 @@ class ReviewProbeTests(unittest.TestCase):
         p = w.get("topic")
         self.assertIsNotNone(p)
         p.body += "\nMANUAL EDIT BY HUMAN\n"
-        w.upsert(p)
+        w.upsert(p, writer="dream:wiki_upsert")
         run_dreaming(self.root)
         body = w.get("topic").body
         self.assertIn("MANUAL EDIT BY HUMAN", body)

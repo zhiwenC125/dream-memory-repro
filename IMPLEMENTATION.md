@@ -58,13 +58,13 @@ Orchestrator: `dreaming/pipeline.py` — phase order from architecture repro §4
 
 **Not covered in this MVP:**
 
-- **D4 goal-evolve** (LAB-style instruction evolution; needs eval-failure feedback loop) — audit stub only. **Not implemented.**
+- **D4 goal-evolve** (LAB-style instruction evolution; needs eval-failure feedback loop) — implemented (goal_evolve + instructions; D2 reads policy). Offline stand-in. See FULL-REPRO.md.
 - **Multi-agent concurrent write governance** (single entity / single page, single-writer or merger queue, verbatim retention, locks) — **not implemented.** Wiki `owners` / `write_mode` fields exist but are not enforced.
 - Real LLM salience / wiki quality / general NLI (stand-in only detects shared-entity directional conflicts)
 - Embedding index; idle/cron Dreaming scheduler; GitHub push
 - **Stand-in correction is demo-scoped:** it mainly recognizes directional conflicts (east/west and similar) in the Pokémon / Mt. Moon demo scene. A similar east/west contradiction outside that domain may not be corrected.
 - **Duplicate-page merge only covers confirmed aliases** (the small alias table). It does not detect arbitrary duplicate pages.
-- **Wiki has no prune** (no deletion of stale pages or claims).
+- **Wiki prune** — prune.py archives stale pages / drops deprecated claims with audit.
 - This project is a **minimal runnable reproduction**, not a complete reproduction of Claude Dreaming.
 
 **Blorky review fixes (2026-12-17):**

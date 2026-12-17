@@ -8,4 +8,4 @@ Dreaming runs offline: correct, wiki upsert, promote/demote, gap fill.
 Model steps use a deterministic local stand-in (no API keys / network).
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

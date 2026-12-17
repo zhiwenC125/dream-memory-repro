@@ -27,8 +27,8 @@ class InjectedLoad:
 class InjectedStore:
     def __init__(self, root: MemoryRoot, limits: BudgetLimits | None = None):
         self.root = root
-        self.limits = limits or BudgetLimits()
         self.root.ensure_layout()
+        self.limits = limits or BudgetLimits.from_root(root)
 
     def load_for_session(self) -> InjectedLoad:
         """Harness entrypoint: return budget-trimmed MEMORY.md for a new session."""

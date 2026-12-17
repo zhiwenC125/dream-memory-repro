@@ -3,11 +3,17 @@
 Article / Claude Code auto memory: load MEMORY.md first 200 lines OR 25 KB
 (whichever limit is hit first). This module enforces that hard budget and
 supports demote-body-keep-pointer overflow handling for Dreaming.
+
+meta/budgets.json participates: BudgetLimits.from_root() reads injected.max_lines
+/ max_bytes when present; otherwise falls back to the article defaults.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 
 # Claude Code reference values from the article / architecture repro.
@@ -20,6 +26,45 @@ class BudgetLimits:
     max_lines: int = MAX_LINES
     max_bytes: int = MAX_BYTES
 
+    @classmethod
+    def from_mapping(cls, data: dict[str, Any] | None) -> "BudgetLimits":
+        data = data or {}
+        inj = data.get("injected") if isinstance(data.get("injected"), dict) else data
+        inj = inj or {}
+        return cls(
+            max_lines=int(inj.get("max_lines", MAX_LINES)),
+            max_bytes=int(inj.get("max_bytes", MAX_BYTES)),
+        )
+
+    @classmethod
+    def from_root(cls, root: Path | str | Any) -> "BudgetLimits":
+        """Load limits from memory-root meta/budgets.json when available."""
+        # Accept MemoryRoot or Path
+        if hasattr(root, "budgets_json"):
+            path = Path(root.budgets_json)
+        else:
+            path = Path(root) / "meta" / "budgets.json"
+        if not path.exists():
+            return cls()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return cls()
+        return cls.from_mapping(data)
+
+    @classmethod
+    def load_raw(cls, root: Path | str | Any) -> dict[str, Any]:
+        if hasattr(root, "budgets_json"):
+            path = Path(root.budgets_json)
+        else:
+            path = Path(root) / "meta" / "budgets.json"
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return {}
+
 
 @dataclass
 class TrimResult:
@@ -31,17 +76,10 @@ class TrimResult:
 
 
 def measure(text: str) -> tuple[int, int]:
-    """Return (line_count, utf-8 byte length).
-
-    Line count follows 'number of newline-separated lines' as stored;
-    a trailing newline does not add an empty extra line for budget.
-    """
+    """Return (line_count, utf-8 byte length)."""
     if not text:
         return 0, 0
-    # Splitlines keeps behavior stable across \n / \r\n.
     lines = text.splitlines()
-    # If file ends with newline, splitlines drops the empty last piece —
-    # that matches "lines of content" for MEMORY.md headers.
     n_lines = len(lines)
     n_bytes = len(text.encode("utf-8"))
     return n_lines, n_bytes
@@ -54,11 +92,7 @@ def within_budget(text: str, limits: BudgetLimits | None = None) -> bool:
 
 
 def trim_to_budget(text: str, limits: BudgetLimits | None = None) -> TrimResult:
-    """Keep a prefix of text that stays within max_lines AND max_bytes.
-
-    Stops at the first limit hit (article: first 200 lines or 25 KB).
-    Never splits a UTF-8 codepoint: we accumulate whole lines.
-    """
+    """Keep a prefix of text that stays within max_lines AND max_bytes."""
     limits = limits or BudgetLimits()
     if not text:
         return TrimResult("", 0, 0, False, None)
@@ -85,7 +119,6 @@ def trim_to_budget(text: str, limits: BudgetLimits | None = None) -> TrimResult:
 
     out = "".join(kept)
     truncated = hit is not None or out != text
-    # If we consumed everything, not truncated.
     if "".join(lines) == out:
         truncated = False
         hit = None
